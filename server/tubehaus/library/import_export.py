@@ -10,8 +10,8 @@ from ..core.base import HIST_MAX, env_int
 from ..core.logs_caches import log
 from ..captions.translate import _inv
 from .library import (
-    _hidden_ids, _hide, _lib_key, _req, _shorts_file, _uid, _yt_groups, _yt_load, _yt_meta, _ytlib_file, lib_load,
-    lib_save, own_lib, yt_lock
+    MUSIC_LISTS, _hidden_ids, _hide, _lib_key, _music_item, _req, _shorts_file, _uid, _yt_groups, _yt_load, _yt_meta,
+    _ytlib_file, lib_load, lib_save, music_state_post, own_lib, yt_lock
 )
 
 # ---------- import / export: your data is never stuck here ----------
@@ -218,7 +218,7 @@ def ytlib_parse_import(text, name=""):
     OPML or a plain list of video links into one shape. [name], the file's name, only names a
     Takeout playlist or a list of links. Pure, so it can be tested."""
     out = {"format": None, "subs": {}, "hist": [], "playlists": [], "wl": [], "likes": [], "dislikes": [],
-           "pos": {}, "shorts": None, "groups": [], "blocked": {}, "hidden": []}
+           "pos": {}, "shorts": None, "groups": [], "blocked": {}, "hidden": [], "music": {}}
     text = text.lstrip("﻿").strip()
 
     def sub(cid, name="", thumb=""):
@@ -292,6 +292,15 @@ def ytlib_parse_import(text, name=""):
                       if VID.fullmatch(k) and isinstance(v, list) and len(v) == 3}
         out["shorts"] = data.get("shorts") if isinstance(data.get("shorts"), dict) else None
         out["groups"] = _yt_groups(data.get("groups"))
+        music = data.get("music")                   # Music's liked and recent songs, what was opened and searched for
+        for k in MUSIC_LISTS if isinstance(music, dict) else ():
+            items = {}                              # each once, where it is first
+            for x in music[k] if isinstance(music.get(k), list) else ():
+                x = _music_item(k, x)
+                if x:
+                    items.setdefault(x["id"], x)
+            if items:
+                out["music"][k] = list(items.values())
         return out
     if isinstance(data, dict) and isinstance(data.get("subscriptions"), list):
         subs = data["subscriptions"]
@@ -396,9 +405,10 @@ def ytlib_import(b):
         return 413, {"error": "This file is too big"}
     p = ytlib_parse_import(text, str(b.get("name") or ""))
     # "Not interested" (#622) counts: the server and a browser keeping its own library both take it in
-    # Hidden channels (#253) only where the library is kept here: a browser keeping its own doesn't read them from a file
+    # Hidden channels (#253) and Music's lists only where the library is kept here: a browser keeping its own doesn't
+    # read them from a file
     if not p["format"] or not any((p["subs"], p["hist"], p["playlists"], p["wl"], p["likes"], p["hidden"],
-                                   own_lib() and p["blocked"])):
+                                   own_lib() and (p["blocked"] or p["music"]))):
         return 400, {"error": "Couldn't find anything to import in this file"}
     if not own_lib() or b.get("dry"):
         return 200, dict(p, dry=True)       # the browser merges it into its own library
@@ -446,6 +456,11 @@ def ytlib_import(b):
             if cid not in d["blocked"] and len(d["blocked"]) < 5000:
                 d["blocked"][cid] = name
                 n["blocked"] = n.get("blocked", 0) + 1
+        # Music's lists: as a device's first sync, the library's own stay first and the backup's are added after them
+        if p["music"]:
+            had = sum(map(len, d.get("music", {}).values()))
+            music_state_post(d, {"lists": p["music"]})
+            n["music"] = sum(map(len, d["music"].values())) - had
         for k, v in p["pos"].items():
             if k not in d["pos"] or d["pos"][k][2] < v[2]:
                 d["pos"][k] = v

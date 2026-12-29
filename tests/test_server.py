@@ -1307,6 +1307,31 @@ class Library(unittest.TestCase):
         self.assertEqual(ts.ytlib_post("/api/p/yt/mstate", {"k": "recent", "item": {"id": "../x"}})[0], 400)
         self.assertEqual(ts.ytlib_post("/api/p/yt/mstate", {"k": "nope", "item": song})[0], 400)
 
+    def test_music_lists_come_back_from_a_backup(self):
+        song = {"id": "aaaaaaaaaaa", "title": "Song", "artist": "Band", "len": 200}
+        ids = lambda k: [x["id"] for x in ts.ytlib_query("/api/p/yt/mstate", {})[k]]
+        for k in ("likes", "recent"):
+            ts.ytlib_post("/api/p/yt/mstate", {"k": k, "item": song})
+        ts.ytlib_post("/api/p/yt/mstate", {"k": "searches", "item": {"id": "iu blueming"}})
+        before = ts.ytlib_query("/api/p/yt/mstate", {})
+        backup = json.loads(ts.ytlib_export("tubehaus")[2])
+        # into an empty library, from a backup with nothing else in it
+        ts.jsave(ts.YTLIB, {})
+        code, r = ts.ytlib_import({"text": json.dumps(backup)})
+        self.assertEqual((code, r.get("music")), (200, 3))
+        self.assertEqual(ts.ytlib_query("/api/p/yt/mstate", {}), before)
+        self.assertEqual(ts.ytlib_import({"text": json.dumps(backup)})[1].get("music"), 0)      # there already
+        # the library's own stay first; one listed twice comes in once, and anything that isn't a song is left out
+        ts.jsave(ts.YTLIB, {"music": {"likes": [dict(song, id="bbbbbbbbbbb")]}})
+        backup["music"] = {"likes": [song, dict(song, id="ccccccccccc"), song, {"id": "../x"}, "bad", None],
+                           "recent": "bad", "nope": [song]}
+        self.assertEqual(ts.ytlib_import({"text": json.dumps(backup)})[1].get("music"), 2)
+        self.assertEqual(ids("likes"), ["bbbbbbbbbbb", "aaaaaaaaaaa", "ccccccccccc"])
+        self.assertEqual(ids("recent"), [])
+        # a damaged part doesn't stop the rest of the backup
+        backup.update(music=["bad"], likes=[{"id": "lllllllllll", "title": "L"}])
+        self.assertEqual(ts.ytlib_import({"text": json.dumps(backup)})[0], 200)
+
 
 class WatchedState(unittest.TestCase):
     CH = "UC" + "w" * 22
